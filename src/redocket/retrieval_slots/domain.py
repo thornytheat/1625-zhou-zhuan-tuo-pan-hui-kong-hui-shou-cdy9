@@ -1,10 +1,8 @@
-from math import ceil
-
 from ..settings import ACTION_LABEL, FIELD_BOUNDS
 from .contracts import Request
 
 
-def project_request(card, gate, calendar_day=None) -> Request:
+def project_request(card, gate, calendar_day=None, dispatch_source=None) -> Request:
     record = card.signal.record
     values = {
         key: record.reported[key]
@@ -28,11 +26,20 @@ def project_request(card, gate, calendar_day=None) -> Request:
     if blocked and all(
         record.reported.get(k) is not None for k in ("collectors", "disputed")
     ):
+        # 业务锁优先；若同时未通过信任门限，来源标记为人工复核回退。
+        if not gate.allowed:
+            source = gate.source
+        else:
+            source = dispatch_source or card.source
         status, reason, details = "held", "BUSINESS_LOCK", ("押金争议锁或无提货班组",)
     elif not gate.allowed:
+        source = gate.source
         status, reason, details = "manual", "TRUST_REVIEW", gate.reasons
     elif priority <= 0:
+        source = dispatch_source or card.source
         status, reason, details = "monitor", "BELOW_ACTION", ("预计收益未达到处置阈值",)
+    else:
+        source = dispatch_source or card.source
 
     return Request(
         record.case_id,
@@ -45,7 +52,7 @@ def project_request(card, gate, calendar_day=None) -> Request:
         card.lower if gate.allowed else None,
         card.upper if gate.allowed else None,
         round(priority, 7),
-        gate.source,
+        source,
         status,
         reason,
         details,

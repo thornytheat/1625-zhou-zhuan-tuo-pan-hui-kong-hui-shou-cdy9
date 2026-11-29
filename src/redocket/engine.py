@@ -10,8 +10,9 @@ from .route_age.service import (
     reference_summary,
     trace,
 )
-from .return_survival.service import fit, forecast_card
+from .return_survival.service import fit, forecast_card, score
 from .censored_replay.service import backcheck, score_card, split
+from .censored_replay.evaluation import apply_calibration
 from .lane_population.service import decide, readiness, review, shift_alerts
 from .retrieval_slots.service import (
     allocate,
@@ -26,6 +27,10 @@ from .settings import DEFAULT_BUDGET, DEFAULT_DAY, FIELD_BOUNDS, CRITICAL_FIELDS
 from dataclasses import replace
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def apply_replay_calibration(model, assessment, signal):
+    return apply_calibration(score(model, signal), assessment.calibration)
 
 
 def plan(packet=None, *, as_of=DEFAULT_DAY, capacity=DEFAULT_BUDGET):
@@ -54,9 +59,18 @@ def plan(packet=None, *, as_of=DEFAULT_DAY, capacity=DEFAULT_BUDGET):
         historic_groups.setdefault(row.record.group, []).append(row)
     decisions = []
     details = {}
+    # 离线回放逐线路选定的版本，线上派车逐单沿用同一来源，不做全局换版。
+    # 回放选出的旧版是自动冠军（champion_incumbent），区别于人工复核回退。
+    lane_sources = dict(assessment.champions.sources) if assessment.champions else {}
+    dispatch_sources = {
+        group: ("trained" if source == "trained" else "champion_incumbent")
+        for group, source in lane_sources.items()
+    }
     for signal in ready:
         rules = decide(signal, shifts, assessment.test_passed, history)
-        estimate = score_card(model, assessment, signal)
+        champion = lane_sources.get(signal.record.group, "incumbent")
+        card_source = dispatch_sources.get(signal.record.group, "champion_incumbent")
+        estimate = score_card(model, assessment, signal, champion)
         fields = signal.record.reported
         filled = {
             key: (max(lo, 0.0) if key in CRITICAL_FIELDS else (lo + hi) / 2)
@@ -77,10 +91,12 @@ def plan(packet=None, *, as_of=DEFAULT_DAY, capacity=DEFAULT_BUDGET):
                 note for note in (operating["reason"], local["decision"]) if note
             )
             rules = replace(rules, allowed=False, reasons=reasons, source="incumbent")
-        decisions.append((estimate, rules))
+        decisions.append((estimate, rules, card_source))
         details[signal.record.case_id] = {
             **trace(signal),
-            "trained_estimate": estimate.estimate,
+            "lane_version": champion,
+            "dispatch_source": card_source,
+            "trained_estimate": apply_replay_calibration(model, assessment, signal),
             "incumbent_estimate": estimate.prior,
             "trust_reasons": list(rules.reasons),
             "used_source": rules.source,

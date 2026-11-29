@@ -10,6 +10,8 @@ from .contracts import AccountingError
 
 
 VALID_STATUS = frozenset({"allocated", "deferred", "held", "manual", "monitor"})
+# 自动分派允许使用回放裁决选出的新版或旧版；"incumbent" 仅表示人工复核回退。
+AUTOMATED_SOURCES = frozenset({"trained", "champion_incumbent"})
 
 
 def canonical(value):
@@ -39,7 +41,7 @@ def verify(plan):
             raise AccountingError("资源需求或估计结果异常")
         ids.add(entry.case_id)
     for entry in allocated:
-        if entry.source != "trained":
+        if entry.source not in AUTOMATED_SOURCES:
             raise AccountingError("人工复核或回退单据不能占用自动分派额度")
         actual[entry.resource] += entry.units
     if (

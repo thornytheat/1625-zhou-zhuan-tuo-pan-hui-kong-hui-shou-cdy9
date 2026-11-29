@@ -4,8 +4,9 @@ from dataclasses import replace
 from ..pallet_custody.service import known_labels
 from ..return_survival.service import score
 from ..settings import METRIC_LABEL, TARGET
-from .contracts import Assessment, Folds, Paired, ScoreCard
+from .contracts import Assessment, Folds, ReplayRow, ScoreCard
 from .evaluation import apply_calibration, calibrate, evaluate, percentile
+from .selection import select_champions
 
 
 def split(as_of):
@@ -14,20 +15,29 @@ def split(as_of):
 
 def paired(signals, intake, after, before, reference_day, model):
     labels = known_labels(intake, reference_day)
-    return [
-        Paired(
-            item.record.case_id,
-            item.record.group,
-            labels[item.record.case_id].value,
-            score(model, item),
-            score(model, item, baseline=True),
-            labels[item.record.case_id].occurred,
+    rows = []
+    for item in signals:
+        record = item.record
+        if not (
+            after <= record.day < before
+            and record.arrived <= reference_day
+            and record.case_id in labels
+        ):
+            continue
+        label = labels[record.case_id]
+        # 仍在途的托盘同样进入回放：只看先归还样本会把慢线路判错。
+        rows.append(
+            ReplayRow(
+                record.case_id,
+                record.group,
+                label.value,
+                score(model, item),
+                score(model, item, baseline=True),
+                label.occurred,
+                record.reported.get("age"),
+            )
         )
-        for item in signals
-        if after <= item.record.day < before
-        and item.record.arrived <= reference_day
-        and item.record.case_id in labels
-    ]
+    return rows
 
 
 def backcheck(signals, intake, bounds, model):
@@ -74,10 +84,25 @@ def backcheck(signals, intake, bounds, model):
     grouped = defaultdict(list)
     for row in evidence:
         grouped[row.group].append(row)
+    # 逐线路裁决当班派车版本；在途托盘的可证误差与最坏情况都在内部处理。
+    champions = select_champions(evidence)
+    lane_cards = {
+        lane.group: {
+            "source": lane.source,
+            "proven_loss_trained": lane.proven_loss_trained,
+            "proven_loss_incumbent": lane.proven_loss_incumbent,
+            "open_cases": lane.open_cases,
+            "mature_censored": lane.mature_censored,
+            "decisive": lane.decided,
+            "reason": lane.reason,
+        }
+        for lane in champions.lanes
+    }
     report = {
         "metric": METRIC_LABEL,
         "overall": overall,
         "groups": {k: evaluate(rows, radius) for k, rows in sorted(grouped.items())},
+        "lane_versions": lane_cards,
         "calibration_cases": len(calibration),
         "holdout_cases": len(holdout),
         "holdout_days": [bounds.calibrate_before, bounds.validate_before - 1],
@@ -100,16 +125,17 @@ def backcheck(signals, intake, bounds, model):
         and len(calibration) >= 16
         and overall["observed_support"] >= 16
     )
-    return Assessment(steps, radius, gate, report)
+    return Assessment(steps, radius, gate, report, champions)
 
 
-def score_card(model, assessment, signal):
-    estimate = apply_calibration(score(model, signal), assessment.calibration)
+def score_card(model, assessment, signal, source="trained"):
+    trained = apply_calibration(score(model, signal), assessment.calibration)
     prior = score(model, signal, baseline=True)
+    operative = trained if source == "trained" else prior
     lower = (
-        max(0.0, estimate - assessment.radius)
+        max(0.0, operative - assessment.radius)
         if assessment.radius is not None
         else None
     )
-    upper = estimate + assessment.radius if assessment.radius is not None else None
-    return ScoreCard(signal, estimate, prior, lower, upper)
+    upper = operative + assessment.radius if assessment.radius is not None else None
+    return ScoreCard(signal, operative, prior, lower, upper, source)

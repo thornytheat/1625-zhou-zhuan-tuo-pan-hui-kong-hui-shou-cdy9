@@ -90,16 +90,25 @@ def test_covariate_lengths_survive_batch_and_release_projection(report, learning
     book, bounds, _, signals, _, model = learning
     assessment = backcheck(signals, book, bounds, model)
     by_id = {row.record.case_id: row for row in signals}
+    lane_sources = assessment.champions.sources
     for entry in report.body["decisions"]:
         computed = score_card(model, assessment, by_id[entry["case_id"]])
         evidence = report.body["row_evidence"][entry["case_id"]]
         assert len(evidence["features"]) == len(evidence["standardized"]) == 4
         assert evidence["incumbent_estimate"] == pytest.approx(computed.prior)
-        if entry["source"] == "trained":
-            assert entry["estimate"] == pytest.approx(computed.estimate, abs=0.000001)
+        # 线上派车估计必须与该线路离线回放选定的版本一致。
+        champion = lane_sources[by_id[entry["case_id"]].record.group]
+        assert evidence["lane_version"] == champion
+        if entry["source"] in {"trained", "champion_incumbent"}:
+            expected = (
+                computed.estimate if champion == "trained" else computed.prior
+            )
+            assert entry["estimate"] == pytest.approx(expected, abs=0.000001)
         else:
             assert entry["estimate"] == pytest.approx(computed.prior, abs=0.000001)
         if computed.lower is not None:
             assert computed.lower <= computed.estimate <= computed.upper
         if entry["status"] == "allocated":
             assert not evidence["trust_reasons"]
+            # 全场领先也不能替输给旧版的线路换版。
+            assert entry["source"] == evidence["dispatch_source"]

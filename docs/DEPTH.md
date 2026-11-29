@@ -25,6 +25,10 @@
 | TRAP-32 | 零方差业务特征仍有有界尺度 | `src/redocket/route_age/service.py` | `tests/test_route_age.py::test_zero_variance_uses_unit_scale` |
 | TRAP-42 | 训练冻结后到达的单据或回执不会回填 | `src/redocket/route_age/service.py` | `tests/test_route_age.py::test_future_and_late_measurements_do_not_fit` |
 | TRAP-43 | 训练与独立回放的单据按时段隔离 | `src/redocket/censored_replay/service.py` | `tests/test_censored_replay.py::test_holdout_separates_ordered_periods` |
+| TRAP-55 | 只看先归还托盘会误判慢线路，成熟删失托盘须计入可证误差 | `src/redocket/censored_replay/selection.py` | `tests/test_lane_champions.py::test_only_returned_pallets_would_misjudge_slow_lane` |
+| TRAP-56 | 未结案托盘仍可翻转胜负时线路沿用旧版 | `src/redocket/censored_replay/selection.py` | `tests/test_lane_champions.py::test_open_cases_that_can_flip_score_retain_incumbent` |
+| TRAP-57 | 全场领先不替输给旧版的线路换版，线上派车版本与回放冠军一致 | `src/redocket/engine.py` | `tests/test_replay_dispatch_consistency.py::test_losing_lane_is_not_switched_by_any_global_gate` |
+| TRAP-58 | 晚到改单不替换托盘首次入账测量 | `src/redocket/pallet_custody/service.py` | `tests/test_replay_dispatch_consistency.py::test_late_revision_never_replaces_first_intake_measurement` |
 | TRAP-44 | 稀疏或常量参考出现越界值时拦住自动分派 | `src/redocket/lane_population/service.py` | `tests/test_lane_population.py::test_constant_distribution_detects_outside` |
 | TRAP-53 | 同批重排仍得到相同证据和决策 | `src/redocket/deposit_manifest/service.py` | `tests/test_deposit_manifest.py::test_report_is_permutation_invariant` |
 | TRAP-54 | 单笔推理与合并调用的结果一致 | `src/redocket/return_survival/service.py` | `tests/test_return_survival.py::test_score_is_batch_invariant` |

@@ -26,8 +26,9 @@ def allocate(pairs, capacity: int, snapshot=None) -> Allocation:
                 snapshot + 1 + (card.signal.record.day - snapshot + 11) // 3
                 if snapshot is not None
                 else None,
+                dispatch_source,
             )
-            for card, gate in pairs
+            for card, gate, dispatch_source in pairs
         ],
         capacity,
     )
